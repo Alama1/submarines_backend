@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { In } from 'typeorm';
 import { BaseMaterial, CraftClaim, CrafterBulkDiscount, TrustedCrafterCode } from '@ff14/entities';
 import { ClaimsService } from './claims.service';
 
@@ -173,6 +174,104 @@ describe('ClaimsService', () => {
 
       expect(claimRepo.create.mock.calls[0][0].status).toBe('pending');
       expect(trustedRepo.findOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('basket', () => {
+    const openBasket = () => ({
+      id: 'claim-old',
+      claimCode: 'CLM-AAAA-BBBB-CCCC',
+      status: 'pending',
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+      subtotal: 2000,
+      bonusPct: 0,
+      bonusAmount: 0,
+      total: 2000,
+      items: [
+        { materialId: 'mat-1', materialName: 'Cobalt Ingot', quantity: 10, unitPrice: 200, lineTotal: 2000 },
+      ],
+    });
+
+    it('appends to an open basket instead of creating a new claim', async () => {
+      const basket = openBasket();
+      claimRepo.findOne.mockResolvedValue(basket);
+      materialRepo.find.mockResolvedValue([material()]); // current price 300
+
+      await svc.create({
+        nickname: 'Alice',
+        items: [{ materialId: 'mat-1', quantity: 5 }],
+        claimCode: ' clm-aaaa-bbbb-cccc ',
+      });
+
+      expect(claimRepo.create).not.toHaveBeenCalled();
+      const saved = claimRepo.save.mock.calls[0][0];
+      // Old line keeps its price snapshot, the addition is a new line priced now.
+      expect(saved.items).toHaveLength(2);
+      expect(saved.items[0].unitPrice).toBe(200);
+      expect(saved.items[1]).toEqual({
+        materialId: 'mat-1', materialName: 'Cobalt Ingot', quantity: 5, unitPrice: 300, lineTotal: 1500,
+      });
+      expect(saved.subtotal).toBe(3500);
+      expect(saved.total).toBe(3500);
+      // Pending TTL runs from the FIRST item, so createdAt is untouched.
+      expect(saved.createdAt).toEqual(new Date('2026-12-01T00:00:00Z'));
+    });
+
+    it('appends a trusted crafter to their basket found by the code name (cross-device sync)', async () => {
+      claimRepo.findOne.mockResolvedValue({ ...openBasket(), status: 'confirmed', nickname: 'Max' });
+      trustedRepo.findOne.mockResolvedValue({ code: 'TRU-AAAA-BBBB', name: 'Max' });
+      materialRepo.find.mockResolvedValue([material()]);
+
+      await svc.create({
+        nickname: 'ignored',
+        items: [{ materialId: 'mat-1', quantity: 1 }],
+        accessCode: 'TRU-AAAA-BBBB',
+      });
+
+      expect(claimRepo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ nickname: 'Max', status: In(['pending', 'confirmed']) }) }),
+      );
+      expect(claimRepo.create).not.toHaveBeenCalled();
+    });
+
+    it('a trusted code turns an old pending basket into a confirmed one', async () => {
+      const basket = openBasket();
+      claimRepo.findOne.mockResolvedValue(basket);
+      trustedRepo.findOne.mockResolvedValue({ code: 'TRU-AAAA-BBBB', name: 'Max' });
+      materialRepo.find.mockResolvedValue([material()]);
+
+      await svc.create({
+        nickname: 'Max',
+        items: [{ materialId: 'mat-1', quantity: 1 }],
+        accessCode: 'TRU-AAAA-BBBB',
+      });
+
+      const saved = claimRepo.save.mock.calls[0][0];
+      expect(saved.status).toBe('confirmed');
+      expect(saved.confirmedAt).toBeInstanceOf(Date);
+    });
+
+    it('starts a fresh basket when the stored one is no longer open', async () => {
+      claimRepo.findOne.mockResolvedValue(null); // status filter excludes completed
+      materialRepo.find.mockResolvedValue([material()]);
+
+      await svc.create({
+        nickname: 'Alice',
+        items: [{ materialId: 'mat-1', quantity: 1 }],
+        claimCode: 'CLM-DONE-DONE-DONE',
+      });
+
+      expect(claimRepo.create).toHaveBeenCalled();
+    });
+
+    it('findBasket returns the trusted name\'s open basket and nothing without a handle', async () => {
+      const basket = openBasket();
+      trustedRepo.findOne.mockResolvedValue({ code: 'TRU-AAAA-BBBB', name: 'Max' });
+      claimRepo.findOne.mockResolvedValue(basket);
+      await expect(svc.findBasket('TRU-AAAA-BBBB')).resolves.toBe(basket);
+
+      trustedRepo.findOne.mockResolvedValue(null);
+      await expect(svc.findBasket('TRU-NOPE-NOPE')).resolves.toBeNull();
     });
   });
 

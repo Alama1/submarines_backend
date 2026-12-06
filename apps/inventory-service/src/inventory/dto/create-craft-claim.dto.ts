@@ -42,4 +42,10 @@ export class CreateCraftClaimDto {
   @IsString()
   @MaxLength(64)
   accessCode?: string;
+
+  /** The crafter's open basket code — items are appended to it instead of creating a new claim. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  claimCode?: string;
 }

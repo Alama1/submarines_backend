@@ -10,21 +10,22 @@ import { In, LessThan, Repository } from 'typeorm';
 import {
   BaseMaterial,
   CraftClaim,
+  CraftClaimItem,
   CraftClaimStatus,
   CrafterBulkDiscount,
   TrustedCrafterCode,
   effectivePriceOf,
   generateReadableCode,
 } from '@ff14/entities';
-import { CreateCraftClaimDto } from './dto/create-craft-claim.dto';
+import { CreateCraftClaimDto, CreateCraftClaimItemDto } from './dto/create-craft-claim.dto';
 import { UpdateClaimStatusDto } from './dto/update-claim-status.dto';
 
 @Injectable()
 export class ClaimsService {
   private readonly logger = new Logger(ClaimsService.name);
 
-  /** Statuses a crafter may still cancel themselves. */
-  private static readonly USER_CANCELLABLE: CraftClaimStatus[] = [
+  /** An open basket: still appendable and self-cancellable. */
+  private static readonly OPEN_STATUSES: CraftClaimStatus[] = [
     'pending',
     'confirmed',
   ];
@@ -52,44 +53,38 @@ export class ClaimsService {
   }
 
   /**
-   * Creates a claim request: snapshot of prices and the bulk bonus tier at
-   * claim time, so the payout shown to the crafter never shifts afterwards.
+   * Claim entry point: one open basket per crafter. A claim either appends to
+   * the crafter's existing basket (trusted code → looked up by the name on the
+   * code, so it follows them across browsers; otherwise by the basket code the
+   * client remembers) or creates a fresh one. Prices and the bulk bonus tier
+   * are snapshotted per line at claim time, so the payout never shifts afterwards.
    */
   async create(dto: CreateCraftClaimDto): Promise<CraftClaim> {
-    // Merge duplicate material entries into a single line each
-    const quantities = new Map<string, number>();
-    for (const item of dto.items) {
-      quantities.set(item.materialId, (quantities.get(item.materialId) ?? 0) + item.quantity);
+    // Trusted crafters (named access code from the admin panel) skip confirmation —
+    // their claims are born confirmed with the name attached to the code, so the
+    // pending-TTL cron never touches them and admin-labelled crafters can't misname.
+    const trusted = await this.matchTrustedCode(dto.accessCode);
+
+    const basket = trusted
+      ? await this.findOpenBasket({ nickname: trusted.name })
+      : dto.claimCode
+        ? await this.findOpenBasket({ claimCode: dto.claimCode.trim().toUpperCase() })
+        : null;
+    if (basket) {
+      if (trusted && basket.status === 'pending') {
+        // Code proves who they are — an old pending basket stops holding its TTL.
+        basket.status = 'confirmed';
+        basket.confirmedAt = new Date();
+      }
+      return this.appendToBasket(basket, dto.items);
     }
 
-    const materialIds = [...quantities.keys()];
-    const materials = await this.materialRepo.find({ where: { id: In(materialIds) } });
-    if (materials.length !== materialIds.length) {
-      throw new BadRequestException('One or more selected materials do not exist');
-    }
-    const materialById = new Map(materials.map((m) => [m.id, m]));
-
-    const priced = [...quantities.entries()].map(([materialId, quantity]) => {
-      const mat = materialById.get(materialId)!;
-      const unitPrice = effectivePriceOf(mat);
-      return {
-        materialId,
-        materialName: mat.name,
-        quantity,
-        unitPrice,
-        lineTotal: unitPrice * quantity,
-      };
-    });
+    const priced = await this.priceLines(this.mergeQuantities(dto.items));
 
     const subtotal = priced.reduce((sum, p) => sum + p.lineTotal, 0);
     const totalUnits = priced.reduce((sum, p) => sum + p.quantity, 0);
     const bonusPct = await this.resolveBonusPct(totalUnits);
     const bonusAmount = Math.round(subtotal * (bonusPct / 100));
-
-    // Trusted crafters (named access code from the admin panel) skip confirmation —
-    // their claims are born confirmed with the name attached to the code, so the
-    // pending-TTL cron never touches them and admin-labelled crafters can't misname.
-    const trusted = await this.matchTrustedCode(dto.accessCode);
 
     return this.claimRepo.save(
       this.claimRepo.create({
@@ -106,6 +101,80 @@ export class ClaimsService {
         items: priced,
       }),
     );
+  }
+
+  /** Merge duplicate material entries into a single line each. */
+  private mergeQuantities(items: CreateCraftClaimItemDto[]): Map<string, number> {
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      quantities.set(item.materialId, (quantities.get(item.materialId) ?? 0) + item.quantity);
+    }
+    return quantities;
+  }
+
+  /** Price a quantity map with the materials' current effective prices. */
+  private async priceLines(quantities: Map<string, number>) {
+    const materialIds = [...quantities.keys()];
+    const materials = await this.materialRepo.find({ where: { id: In(materialIds) } });
+    if (materials.length !== materialIds.length) {
+      throw new BadRequestException('One or more selected materials do not exist');
+    }
+    const materialById = new Map(materials.map((m) => [m.id, m]));
+
+    return [...quantities.entries()].map(([materialId, quantity]) => {
+      const mat = materialById.get(materialId)!;
+      const unitPrice = effectivePriceOf(mat);
+      return {
+        materialId,
+        materialName: mat.name,
+        quantity,
+        unitPrice,
+        lineTotal: unitPrice * quantity,
+      };
+    });
+  }
+
+  private findOpenBasket(where: { nickname: string } | { claimCode: string }): Promise<CraftClaim | null> {
+    return this.claimRepo.findOne({
+      where: { ...where, status: In(ClaimsService.OPEN_STATUSES) },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  /**
+   * Appends new materials to an open basket. Existing lines keep their price
+   * snapshot, added lines are priced now; a material already in the basket
+   * becomes a second line rather than repricing the old one. createdAt stays
+   * untouched, so the pending TTL runs from the FIRST item, not the last.
+   */
+  private async appendToBasket(
+    basket: CraftClaim,
+    items: CreateCraftClaimItemDto[],
+  ): Promise<CraftClaim> {
+    const priced = await this.priceLines(this.mergeQuantities(items));
+
+    const lines = [...(basket.items ?? []), ...(priced as CraftClaimItem[])];
+    const subtotal = lines.reduce((sum, p) => sum + p.lineTotal, 0);
+    const totalUnits = lines.reduce((sum, p) => sum + p.quantity, 0);
+    const bonusPct = await this.resolveBonusPct(totalUnits);
+    const bonusAmount = Math.round(subtotal * (bonusPct / 100));
+
+    basket.items = lines;
+    basket.subtotal = subtotal;
+    basket.bonusPct = bonusPct;
+    basket.bonusAmount = bonusAmount;
+    basket.total = subtotal + bonusAmount;
+    return this.claimRepo.save(basket);
+  }
+
+  /** Client sync: the crafter's current open basket, for trusted codes and known basket codes. */
+  async findBasket(accessCode?: string, claimCode?: string): Promise<CraftClaim | null> {
+    const trusted = await this.matchTrustedCode(accessCode);
+    if (trusted) return this.findOpenBasket({ nickname: trusted.name });
+    if (claimCode?.trim()) {
+      return this.findOpenBasket({ claimCode: claimCode.trim().toUpperCase() });
+    }
+    return null;
   }
 
   private async matchTrustedCode(accessCode?: string): Promise<TrustedCrafterCode | null> {
@@ -167,7 +236,7 @@ export class ClaimsService {
 
   async cancelByCode(code: string): Promise<CraftClaim> {
     const claim = await this.findByCode(code);
-    if (!ClaimsService.USER_CANCELLABLE.includes(claim.status)) {
+    if (!ClaimsService.OPEN_STATUSES.includes(claim.status)) {
       throw new BadRequestException(
         claim.status === 'cancelled'
           ? 'This claim is already cancelled'

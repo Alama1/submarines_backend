@@ -13,6 +13,7 @@ describe('isPublicRoute', () => {
     ['GET', '/api/inventory/missing'],
     ['POST', '/api/inventory/claims'],
     ['GET', '/api/inventory/claims/lookup/CLM-ABC'],
+    ['GET', '/api/inventory/claims/basket?accessCode=TRU-AAAA-BBBB'],
     ['GET', '/api/inventory/claims/trusted/TRU-ABCD-EFGH'],
     ['POST', '/api/inventory/claims/CLM-ABC/cancel'],
     ['POST', '/inventory/claims/CLM-ABC/complete'],

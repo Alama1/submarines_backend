@@ -31,6 +31,12 @@ export class ClaimsController {
     return this.svc.findByCode(code);
   }
 
+  /** The crafter's current open basket — by trusted code (cross-device sync) or basket code. */
+  @Get('basket')
+  findBasket(@Query('accessCode') accessCode?: string, @Query('claimCode') claimCode?: string) {
+    return this.svc.findBasket(accessCode, claimCode).then((claim) => ({ claim }));
+  }
+
   @Post(':code/cancel')
   cancelByCode(@Param('code') code: string) {
     return this.svc.cancelByCode(code);
