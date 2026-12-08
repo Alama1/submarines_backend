@@ -43,7 +43,8 @@ import { InventoryModule } from './inventory/inventory.module';
       isGlobal: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async () => ({ ttl: 30 }),
+      // cache-manager v5: ttl is in MILLISECONDS
+      useFactory: async () => ({ ttl: 30_000 }),
     }),
 
     ScheduleModule.forRoot(),

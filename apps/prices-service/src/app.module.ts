@@ -42,7 +42,8 @@ import { PricesModule } from './prices/prices.module';
       isGlobal: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async () => ({ ttl: 300 }),
+      // cache-manager v5: ttl is in MILLISECONDS
+      useFactory: async () => ({ ttl: 300_000 }),
     }),
 
     PricesModule,

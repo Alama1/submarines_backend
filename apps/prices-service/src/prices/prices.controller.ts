@@ -26,7 +26,7 @@ export class PricesController {
 
   @Get()
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(300)
+  @CacheTTL(300_000) // 5 min (ms!)
   findAll(
     @Query('search') search?: string,
     @Query('page') page = '1',
@@ -86,7 +86,7 @@ export class PricesController {
 
   @Get('anomalies')
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(300)
+  @CacheTTL(300_000) // 5 min (ms!)
   findAnomalies(@Query('includeIgnored') includeIgnored?: string) {
     return this.svc.findAnomalies(includeIgnored === 'true');
   }

@@ -528,7 +528,9 @@ export class OrdersService {
       .createQueryBuilder('o')
       .leftJoinAndSelect('o.items', 'items')
       .leftJoinAndSelect('items.part', 'part')
-      .where('UPPER(o.order_code) = :code', { code: normalized })
+      // Codes are generated uppercase (readable-code.ts; prod has zero
+      // exceptions) — UPPER() would defeat the unique index on order_code.
+      .where('o.orderCode = :code', { code: normalized })
       .getOne();
 
     if (!order) throw new NotFoundException(`Order with code "${code}" not found`);

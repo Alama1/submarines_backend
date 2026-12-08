@@ -8,7 +8,9 @@ import {
   Param,
   Post,
   Put,
+  UseInterceptors,
 } from '@nestjs/common';
+import { CacheInterceptor, CacheTTL } from '@nestjs/cache-manager';
 import { NewsService } from './news.service';
 import { CreateNewsDto } from './dto/create-news.dto';
 import { UpdateNewsDto } from './dto/update-news.dto';
@@ -19,6 +21,8 @@ export class NewsController {
 
   /** Public: only active announcements, for the client-side news banner. */
   @Get()
+  @UseInterceptors(CacheInterceptor)
+  @CacheTTL(10 * 60_000) // 10 min (ms!); writes below reset the cache
   findActive() {
     return this.svc.findActive();
   }

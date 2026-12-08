@@ -75,10 +75,14 @@ export class AboutService {
   }
 
   async getStats(): Promise<AboutStats> {
+    // Only the columns the aggregation below reads — orders carry raw pasted
+    // order text in raw_text/contact_info/notes we never use.
     const [orders, materials, parts] = await Promise.all([
-      this.orderRepo.find(),
-      this.ds.getRepository(BaseMaterial).find(),
-      this.ds.getRepository(SubmarinePart).find(),
+      this.orderRepo.find({
+        select: ['status', 'createdAt', 'updatedAt', 'total', 'subtotal', 'discountAmt', 'clientName', 'isAnonymous'],
+      }),
+      this.ds.getRepository(BaseMaterial).find({ select: ['name', 'currentStock', 'myPrice'] }),
+      this.ds.getRepository(SubmarinePart).find({ select: ['name'] }),
     ]);
     const partNames = new Set(parts.map((p) => p.name.toLowerCase()));
 

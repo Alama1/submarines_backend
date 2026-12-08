@@ -45,7 +45,8 @@ import { ItemIdsModule } from './item-ids/item-ids.module';
       isGlobal: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async () => ({ ttl: 86_400 }),
+      // cache-manager v5: ttl is in MILLISECONDS — this is 24h, not 86s
+      useFactory: async () => ({ ttl: 86_400_000 }),
     }),
 
     MaterialsModule,

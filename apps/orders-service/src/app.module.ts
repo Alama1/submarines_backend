@@ -58,7 +58,8 @@ import { NewsModule } from './news/news.module';
       isGlobal: true,
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async () => ({ ttl: 60 }),
+      // cache-manager v5: ttl is in MILLISECONDS
+      useFactory: async () => ({ ttl: 60_000 }),
     }),
 
     DiscountsModule,

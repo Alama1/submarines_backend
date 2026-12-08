@@ -23,7 +23,7 @@ export class InventoryController {
 
   @Get()
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(30)
+  @CacheTTL(30_000) // 30s (ms!)
   findAll(
     @Query('search') search?: string,
     @Query('page') page = '1',
@@ -35,6 +35,8 @@ export class InventoryController {
   }
 
   @Get('missing')
+  @UseInterceptors(CacheInterceptor)
+  @CacheTTL(30_000)
   findMissing(
     @Query('search') search?: string,
     @Query('page') page = '1',
@@ -46,6 +48,8 @@ export class InventoryController {
   }
 
   @Get('repair')
+  @UseInterceptors(CacheInterceptor)
+  @CacheTTL(30_000)
   findRepairs(
     @Query('search') search?: string,
     @Query('page') page = '1',
@@ -58,7 +62,7 @@ export class InventoryController {
 
   @Get('net-worth')
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(30)
+  @CacheTTL(30_000)
   getNetWorth() {
     return this.svc.getNetWorth();
   }
