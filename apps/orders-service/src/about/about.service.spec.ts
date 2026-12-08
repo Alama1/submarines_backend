@@ -22,6 +22,7 @@ describe('AboutService — getStats', () => {
       clientName: '',
       isAnonymous: false,
       discountAmt: 0,
+      subtotal: 0,
       total: 0,
       createdAt: new Date('2025-01-01T00:00:00Z'),
       updatedAt: new Date('2025-01-02T00:00:00Z'),
@@ -169,13 +170,15 @@ describe('AboutService — getStats', () => {
     expect(stats.precrafts.worth).toBe(600);
   });
 
-  it('lists up to 10 most recently fulfilled orders with masked names', async () => {
+  it('lists up to 9 most recently fulfilled orders with masked names', async () => {
+    // day 13 is discounted (subtotal > total), the rest are not
     const mkFulfilled = (day: number, name: string, anonymous = false): Order =>
       order(
         {
           status: 'fulfilled',
           clientName: name,
           isAnonymous: anonymous,
+          subtotal: 1000 + day + (anonymous ? 100 : 0),
           total: 1000 + day,
           updatedAt: new Date(`2025-03-${String(day).padStart(2, '0')}T00:00:00Z`),
         },
@@ -189,21 +192,23 @@ describe('AboutService — getStats', () => {
 
     const stats = await svc.getStats();
 
-    expect(stats.recentlyCompleted).toHaveLength(10);
-    // sorted by fulfilled date desc: day 13 first, days 1-3 cut off
+    expect(stats.recentlyCompleted).toHaveLength(9);
+    // sorted by fulfilled date desc: day 13 first, days 1-4 cut off
     expect(stats.recentlyCompleted[0]).toEqual({
       clientName: 'Anonymous',
       items: [{ partName: 'Shark Hull', quantity: 2 }],
+      subtotal: 1113,
       total: 1013,
       fulfilledAt: '2025-03-13T00:00:00.000Z',
     });
     expect(stats.recentlyCompleted[1]).toEqual({
       clientName: 'Ch***e',
       items: [{ partName: 'Shark Hull', quantity: 2 }],
+      subtotal: 1012,
       total: 1012,
       fulfilledAt: '2025-03-12T00:00:00.000Z',
     });
-    expect(stats.recentlyCompleted[9].fulfilledAt).toBe('2025-03-04T00:00:00.000Z');
+    expect(stats.recentlyCompleted[8].fulfilledAt).toBe('2025-03-05T00:00:00.000Z');
   });
 
   it('shows "Anonymous" for anonymous orders in recently completed', async () => {

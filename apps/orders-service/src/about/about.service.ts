@@ -30,6 +30,7 @@ export interface AboutStats {
   recentlyCompleted: Array<{
     clientName: string;
     items: Array<{ partName: string; quantity: number }>;
+    subtotal: number;
     total: number;
     fulfilledAt: string;
   }>;
@@ -164,12 +165,14 @@ export class AboutService {
       worth += mat.currentStock * (mat.myPrice ?? 0);
     }
 
+    // 9 = a clean 3x3 grid on the About page (3 columns shown collapsed)
     const recentlyCompleted = [...recentFulfilled]
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-      .slice(0, 10)
+      .slice(0, 9)
       .map((o) => ({
         clientName: publicClientName(o),
         items: (o.items ?? []).map((i) => ({ partName: i.partName, quantity: i.quantity })),
+        subtotal: o.subtotal,
         total: o.total,
         fulfilledAt: o.updatedAt.toISOString(),
       }));
