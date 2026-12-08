@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { BaseMaterial, effectivePriceOf, Order, OrderStatus } from '@ff14/entities';
+import { BaseMaterial, Order, OrderStatus, publicClientName, SubmarinePart } from '@ff14/entities';
 
 export interface AboutStats {
   generatedAt: string;
@@ -25,10 +25,14 @@ export interface AboutStats {
     allTimeParts: number;
   };
   precrafts: {
-    marketWorth: number;
-    myWorth: number;
     worth: number;
   };
+  recentlyCompleted: Array<{
+    clientName: string;
+    items: Array<{ partName: string; quantity: number }>;
+    total: number;
+    fulfilledAt: string;
+  }>;
   fulfillmentTime: {
     orderCount: number;
     p25Ms: number;
@@ -70,10 +74,12 @@ export class AboutService {
   }
 
   async getStats(): Promise<AboutStats> {
-    const [orders, materials] = await Promise.all([
+    const [orders, materials, parts] = await Promise.all([
       this.orderRepo.find(),
       this.ds.getRepository(BaseMaterial).find(),
+      this.ds.getRepository(SubmarinePart).find(),
     ]);
+    const partNames = new Set(parts.map((p) => p.name.toLowerCase()));
 
     const byStatus = Object.fromEntries(
       AboutService.STATUSES.map((s) => [s, 0]),
@@ -95,6 +101,7 @@ export class AboutService {
     const clients = new Set<string>();
     const partQuantity = new Map<string, number>();
     const fulfillmentDurations: number[] = [];
+    const recentFulfilled: Order[] = [];
 
     const isCraftable = (partType: string | null | undefined): boolean =>
       AboutService.CRAFTABLE_PART_TYPES.has((partType ?? '').toLowerCase());
@@ -127,6 +134,7 @@ export class AboutService {
         if (!lastFulfilledAt || order.updatedAt > lastFulfilledAt) {
           lastFulfilledAt = order.updatedAt;
         }
+        recentFulfilled.push(order);
       }
 
       // Cancelled orders never happened — excluded from every crafting figure
@@ -146,15 +154,25 @@ export class AboutService {
       }
     }
 
-    // Worth of everything currently pre-crafted in stock, valued two ways
-    // (same formulas as the inventory service net-worth endpoint)
-    let marketWorth = 0;
-    let myWorth = 0;
+    // Raw pre-craft stock only: finished submarine parts are excluded, and we
+    // value at my prices only — universalis market prices bug out to insane
+    // numbers and would discredit the public page.
+    let worth = 0;
     for (const mat of materials) {
       if (mat.currentStock <= 0) continue;
-      marketWorth += mat.currentStock * (mat.marketPrice ?? 0);
-      myWorth += mat.currentStock * effectivePriceOf(mat);
+      if (partNames.has(mat.name.trim().toLowerCase())) continue;
+      worth += mat.currentStock * (mat.myPrice ?? 0);
     }
+
+    const recentlyCompleted = [...recentFulfilled]
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .slice(0, 10)
+      .map((o) => ({
+        clientName: publicClientName(o),
+        items: (o.items ?? []).map((i) => ({ partName: i.partName, quantity: i.quantity })),
+        total: o.total,
+        fulfilledAt: o.updatedAt.toISOString(),
+      }));
 
     const topParts = [...partQuantity.entries()]
       .map(([name, quantity]) => ({ name, quantity }))
@@ -198,11 +216,8 @@ export class AboutService {
         activeParts,
         allTimeParts,
       },
-      precrafts: {
-        marketWorth,
-        myWorth,
-        worth: Math.round((marketWorth + myWorth) / 2),
-      },
+      precrafts: { worth: Math.round(worth) },
+      recentlyCompleted,
       fulfillmentTime,
       topParts,
     };

@@ -32,4 +32,5 @@ export {
   MaterialCostInfo,
 } from './compute-craft-costs';
 export { generateReadableCode } from './readable-code';
+export { publicClientName } from './client-name';
 

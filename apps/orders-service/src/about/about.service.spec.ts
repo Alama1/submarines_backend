@@ -1,13 +1,17 @@
 import { AboutService } from './about.service';
-import { BaseMaterial, Order, OrderItem } from '@ff14/entities';
+import { BaseMaterial, Order, OrderItem, SubmarinePart } from '@ff14/entities';
 
 describe('AboutService — getStats', () => {
-  const buildSvc = (orders: Order[], materials: BaseMaterial[] = []): AboutService => {
+  const buildSvc = (
+    orders: Order[],
+    materials: BaseMaterial[] = [],
+    parts: Partial<SubmarinePart>[] = [],
+  ): AboutService => {
     const orderRepo = { find: jest.fn().mockResolvedValue(orders) };
     const ds = {
-      getRepository: jest.fn().mockReturnValue({
-        find: jest.fn().mockResolvedValue(materials),
-      }),
+      getRepository: jest.fn((entity) => ({
+        find: jest.fn().mockResolvedValue(entity === SubmarinePart ? parts : materials),
+      })),
     };
     return new AboutService(orderRepo as any, ds as any);
   };
@@ -146,23 +150,77 @@ describe('AboutService — getStats', () => {
     ]);
   });
 
-  it('values pre-crafts as the average of universalis and my-price valuations', async () => {
-    const svc = buildSvc([], [
-      material({ currentStock: 10, marketPrice: 100, myPrice: 60 }),
-      // myPrice missing — falls back to market price for the "my" valuation
-      material({ currentStock: 5, marketPrice: 40 }),
-      // npc-only material has no universalis price, but counts via effective price
-      material({ currentStock: 8, npcPrice: 25 }),
-      material({ currentStock: 0, marketPrice: 99999, myPrice: 99999 }),
+  it('values pre-crafts at my price only, excluding submarine parts', async () => {
+    const svc = buildSvc(
+      [],
+      [
+        material({ name: 'Steel Plate', currentStock: 10, marketPrice: 100, myPrice: 60 }),
+        // no myPrice — universalis/npc prices must not leak into the worth
+        material({ name: 'Copper Wire', currentStock: 5, marketPrice: 40 }),
+        material({ name: 'Shark Hull', currentStock: 8, myPrice: 99999 }),
+        material({ name: 'Unpriced Plate', currentStock: 0, myPrice: 123 }),
+      ],
+      [{ name: 'Shark Hull' }],
+    );
+
+    const stats = await svc.getStats();
+
+    // 10*60 only — part stock and market-price fallback are ignored
+    expect(stats.precrafts.worth).toBe(600);
+  });
+
+  it('lists up to 10 most recently fulfilled orders with masked names', async () => {
+    const mkFulfilled = (day: number, name: string, anonymous = false): Order =>
+      order(
+        {
+          status: 'fulfilled',
+          clientName: name,
+          isAnonymous: anonymous,
+          total: 1000 + day,
+          updatedAt: new Date(`2025-03-${String(day).padStart(2, '0')}T00:00:00Z`),
+        },
+        [item({ partName: 'Shark Hull', partType: 'hull', quantity: 2 })],
+      );
+
+    const svc = buildSvc([
+      ...Array.from({ length: 12 }, (_, i) => mkFulfilled(i + 1, 'Charlie')),
+      mkFulfilled(13, '', true),
     ]);
 
     const stats = await svc.getStats();
 
-    // marketWorth = 10*100 + 5*40 + 8*0  = 1200
-    // myWorth     = 10*60  + 5*40 + 8*25 = 1000
-    expect(stats.precrafts.marketWorth).toBe(1200);
-    expect(stats.precrafts.myWorth).toBe(1000);
-    expect(stats.precrafts.worth).toBe(1100);
+    expect(stats.recentlyCompleted).toHaveLength(10);
+    // sorted by fulfilled date desc: day 13 first, days 1-3 cut off
+    expect(stats.recentlyCompleted[0]).toEqual({
+      clientName: 'Anonymous',
+      items: [{ partName: 'Shark Hull', quantity: 2 }],
+      total: 1013,
+      fulfilledAt: '2025-03-13T00:00:00.000Z',
+    });
+    expect(stats.recentlyCompleted[1]).toEqual({
+      clientName: 'Ch***e',
+      items: [{ partName: 'Shark Hull', quantity: 2 }],
+      total: 1012,
+      fulfilledAt: '2025-03-12T00:00:00.000Z',
+    });
+    expect(stats.recentlyCompleted[9].fulfilledAt).toBe('2025-03-04T00:00:00.000Z');
+  });
+
+  it('shows "Anonymous" for anonymous orders in recently completed', async () => {
+    const svc = buildSvc([
+      order({
+        status: 'fulfilled',
+        clientName: 'Hidden',
+        isAnonymous: true,
+        updatedAt: new Date('2025-03-01T00:00:00Z'),
+      }),
+      order({ status: 'in_progress', updatedAt: new Date('2025-04-01T00:00:00Z') }),
+    ]);
+
+    const stats = await svc.getStats();
+
+    expect(stats.recentlyCompleted).toHaveLength(1);
+    expect(stats.recentlyCompleted[0].clientName).toBe('Anonymous');
   });
 
   it('computes fulfillment time percentiles from creation to handover', async () => {

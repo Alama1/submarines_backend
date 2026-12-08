@@ -19,6 +19,7 @@ import {
   OrderDiscountSource,
   OrderItem,
   OrderStatus,
+  publicClientName,
   SubmarinePart,
 } from '@ff14/entities';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -80,19 +81,6 @@ export class OrdersService {
     private readonly ds: DataSource,
     private readonly promoCodes: PromoCodesService,
   ) {}
-
-  private maskClientName(name: string | null | undefined): string {
-    const trimmed = (name ?? '').trim();
-    if (trimmed.length <= 4) {
-      return trimmed ? `${trimmed.slice(0, 1)}***` : '';
-    }
-    return `${trimmed.slice(0, 2)}***${trimmed.slice(-1)}`;
-  }
-
-  private publicClientName(order: Pick<Order, 'clientName' | 'isAnonymous'>): string {
-    if (order.isAnonymous) return 'Anonymous';
-    return this.maskClientName(order.clientName);
-  }
 
   async findAll(
     statuses?: OrderStatus[],
@@ -301,7 +289,7 @@ export class OrdersService {
       return {
         id: o.id,
         orderCode: o.orderCode,
-        clientName: unmask ? o.clientName : this.publicClientName(o),
+        clientName: unmask ? o.clientName : publicClientName(o),
         isAnonymous: o.isAnonymous,
         contactInfo: unmask ? o.contactInfo : null,
         notes: unmask ? o.notes : null,
@@ -550,7 +538,7 @@ export class OrdersService {
   private toPublicOrder(order: Order): Order {
     return {
       ...order,
-      clientName: this.publicClientName(order),
+      clientName: publicClientName(order),
       contactInfo: null,
       notes: null,
     };
